@@ -1,54 +1,62 @@
 package server
 
 import (
-	"github.com/gorilla/websocket"
 	"log"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
-// ClientのreadLoop
 func clientReadLoop(client *Client) {
 	defer func() {
 		RemoveClient(client)
 		client.Ws.Close()
 	}()
 
+	client.Ws.SetReadLimit(64 * 1024)
+	client.Ws.SetReadDeadline(time.Now().Add(pongWait))
+	client.Ws.SetPongHandler(func(string) error {
+		client.Ws.SetReadDeadline(time.Now().Add(pongWait))
+		return nil
+	})
+
 	for {
 		_, data, err := client.Ws.ReadMessage()
 		if err != nil {
-			log.Printf("Error reading message: %v", err)
-			break
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure, websocket.CloseNoStatusReceived) {
+				log.Printf("read error: %v", err)
+			}
+			return
 		}
-
+		client.Ws.SetReadDeadline(time.Now().Add(pongWait))
 		handleMessage(data, client)
 	}
 }
 
-// ClientのwriteLoop
 func clientWriteLoop(client *Client) {
+	ticker := time.NewTicker(pingPeriod)
+	defer func() {
+		ticker.Stop()
+		client.Ws.Close() // 読む側も止まり、RemoveClient が呼ばれる
+	}()
+
 	for {
 		select {
 		case message, ok := <-client.send:
+			client.Ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if !ok {
-				// チャンネルがクローズされた場合、WebSocketを閉じる
-				log.Println("Client send channel closed")
 				client.Ws.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
-
-			// メッセージを送信
-			err := client.Ws.WriteMessage(websocket.TextMessage, message)
-			if err != nil {
-				// エラーが発生した場合
-				log.Printf("Error sending message to client %s: %v", client.ID, err)
+			if err := client.Ws.WriteMessage(websocket.TextMessage, message); err != nil {
+				log.Printf("write error to %s: %v", client.ID, err)
+				return
+			}
+		case <-ticker.C:
+			client.Ws.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := client.Ws.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
 		}
 	}
-}
-
-// Clientの初期化
-func clientInitialize(client *Client) {
-	time.Sleep(1 * time.Second)
-	client.initialized = true
 }

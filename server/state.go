@@ -1,45 +1,40 @@
 package server
 
 import (
-	"github/pikachu0310/hackathon24spring-server/domain"
 	"sync"
+	"time"
+
+	"github/pikachu0310/hackathon24spring-server/domain"
 )
 
-// データごとに別々のmutexを使用
+type itemEntry struct {
+	data      domain.ItemData
+	updatedAt time.Time
+}
+
 var (
-	players            = make(map[string]domain.PlayerData)
-	items              = make(map[string]domain.ItemData)
-	bullets            = make(map[string]domain.BulletData)
-	clientIDToPlayerID = make(map[string]string)
-
-	playerMutex       = &sync.Mutex{} // プレイヤー用のmutex
-	itemMutex         = &sync.Mutex{} // アイテム用のmutex
-	bulletMutex       = &sync.Mutex{} // 弾丸用のmutex
-	clientPlayerMutex = &sync.Mutex{} // clientIDとplayerID用のmutex
+	players     = make(map[string]domain.PlayerData)
+	items       = make(map[string]*itemEntry)
+	playerMutex = &sync.Mutex{}
+	itemMutex   = &sync.Mutex{}
 )
 
-// プレイヤー関連
+// プレイヤー
+
 func SetPlayer(player domain.PlayerData) {
 	playerMutex.Lock()
 	defer playerMutex.Unlock()
 	players[player.ID] = player
 }
 
-func GetPlayer(playerID string) (domain.PlayerData, bool) {
-	playerMutex.Lock()
-	defer playerMutex.Unlock()
-	player, exists := players[playerID]
-	return player, exists
-}
-
 func GetAllPlayers() []domain.PlayerData {
 	playerMutex.Lock()
 	defer playerMutex.Unlock()
-	playerList := make([]domain.PlayerData, 0, len(players))
-	for _, player := range players {
-		playerList = append(playerList, player)
+	list := make([]domain.PlayerData, 0, len(players))
+	for _, p := range players {
+		list = append(list, p)
 	}
-	return playerList
+	return list
 }
 
 func RemovePlayer(playerID string) {
@@ -48,76 +43,65 @@ func RemovePlayer(playerID string) {
 	delete(players, playerID)
 }
 
-// アイテム関連
-func SetItem(item domain.ItemData) {
+// アイテム
+
+// SetItem は、場にあるアイテムだけを更新する（拾われて消えたアイテムを古い通信で生き返らせない）
+func SetItem(item domain.ItemData, create bool) bool {
 	itemMutex.Lock()
 	defer itemMutex.Unlock()
-	items[item.ID] = item
+	if _, ok := items[item.ID]; !ok && !create {
+		return false
+	}
+	items[item.ID] = &itemEntry{data: item, updatedAt: time.Now()}
+	return true
+}
+
+func GetItem(itemID string) (domain.ItemData, bool) {
+	itemMutex.Lock()
+	defer itemMutex.Unlock()
+	e, ok := items[itemID]
+	if !ok {
+		return domain.ItemData{}, false
+	}
+	return e.data, true
 }
 
 func GetAllItems() []domain.ItemData {
 	itemMutex.Lock()
 	defer itemMutex.Unlock()
-	itemList := make([]domain.ItemData, 0, len(items))
-	for _, item := range items {
-		itemList = append(itemList, item)
+	list := make([]domain.ItemData, 0, len(items))
+	for _, e := range items {
+		list = append(list, e.data)
 	}
-	return itemList
+	return list
 }
 
-func RemoveItem(itemID string) {
+func ItemCount() int {
 	itemMutex.Lock()
 	defer itemMutex.Unlock()
+	return len(items)
+}
+
+func RemoveItem(itemID string) (domain.ItemData, bool) {
+	itemMutex.Lock()
+	defer itemMutex.Unlock()
+	e, ok := items[itemID]
+	if !ok {
+		return domain.ItemData{}, false
+	}
 	delete(items, itemID)
+	return e.data, true
 }
 
-// 弾丸関連
-func SetBullet(bullet domain.BulletData) {
-	bulletMutex.Lock()
-	defer bulletMutex.Unlock()
-	bullets[bullet.ID] = bullet
-}
-
-func GetAllBullets() []domain.BulletData {
-	bulletMutex.Lock()
-	defer bulletMutex.Unlock()
-	bulletList := make([]domain.BulletData, 0, len(bullets))
-	for _, bullet := range bullets {
-		bulletList = append(bulletList, bullet)
-	}
-	return bulletList
-}
-
-// クライアントIDとプレイヤーIDの紐付け関連
-func SetClientPlayerID(clientID, playerID string) {
-	if _, exists := GetPlayer(playerID); !exists {
-		return
-	}
-	clientPlayerMutex.Lock()
-	defer clientPlayerMutex.Unlock()
-	clientIDToPlayerID[clientID] = playerID
-}
-
-func GetPlayerIDByClientID(clientID string) (string, bool) {
-	//clientPlayerMutex.Lock()
-	//defer clientPlayerMutex.Unlock()
-	playerID, exists := clientIDToPlayerID[clientID]
-	return playerID, exists
-}
-
-func GetClientIDByPlayerID(playerID string) (string, bool) {
-	//clientPlayerMutex.Lock()
-	//defer clientPlayerMutex.Unlock()
-	for clientID, pID := range clientIDToPlayerID {
-		if pID == playerID {
-			return clientID, true
+// StaleItems は、長く動きのないアイテム（触った人が抜けて宙に浮いたものなど）を返す
+func StaleItems(age time.Duration) []string {
+	itemMutex.Lock()
+	defer itemMutex.Unlock()
+	var ids []string
+	for id, e := range items {
+		if time.Since(e.updatedAt) > age {
+			ids = append(ids, id)
 		}
 	}
-	return "", false
-}
-
-func RemoveClientPlayerID(clientID string) {
-	clientPlayerMutex.Lock()
-	defer clientPlayerMutex.Unlock()
-	delete(clientIDToPlayerID, clientID)
+	return ids
 }
