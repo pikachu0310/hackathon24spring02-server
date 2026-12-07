@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
 	"log"
 	"math"
 	"math/rand"
@@ -12,10 +11,7 @@ import (
 	"github/pikachu0310/hackathon24spring-server/domain"
 )
 
-const (
-	apiURL   = "https://online-data.trap.games/api/items"
-	maxItems = 9
-)
+const maxItems = 9
 
 var httpClient = &http.Client{Timeout: 20 * time.Second}
 
@@ -51,23 +47,13 @@ func generateRandomPosition() domain.Vector3 {
 }
 
 func fetchItemFromAPI() (domain.ItemData, error) {
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	_, data, err := requestData(http.MethodGet, "/items", nil)
 	if err != nil {
 		return domain.ItemData{}, err
-	}
-	// traP の入口は Go の既定の User-Agent を 404 で弾くので、名前を付ける
-	req.Header.Set("User-Agent", "BilliardIo-GameServer/1.0")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return domain.ItemData{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return domain.ItemData{}, fmt.Errorf("failed to fetch item: %s", resp.Status)
 	}
 
 	var item domain.ItemData
-	if err := json.NewDecoder(resp.Body).Decode(&item); err != nil {
+	if err := json.Unmarshal(data, &item); err != nil {
 		return domain.ItemData{}, err
 	}
 	item.Type = "item"

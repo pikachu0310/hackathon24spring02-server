@@ -31,6 +31,7 @@ func HandleConnectionRequest(c echo.Context) error {
 func main() {
 	e := echo.New()
 	e.GET("/ws", HandleConnectionRequest)
+	server.RegisterDataProxy(e)
 
 	// IPv4とIPv6の両方でリッスンする
 	listener, err := net.Listen("tcp", "[::]:1729")
